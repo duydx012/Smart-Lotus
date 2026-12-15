@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./icons";
 import {
   deriveStatus,
@@ -11,7 +11,10 @@ import {
   type Student,
   type StudentStatus,
 } from "@/lib/student-data";
-import { smartLotusApi } from "@/lib/api";
+import { smartLotusApi, type ClassroomMaterialItem, type StudentLearningStatItem } from "@/lib/api";
+import type { CourseLessonRecord } from "@/lib/course-lesson-types";
+import { ClassroomMaterialsPanel } from "./classroom-materials-section";
+import TeacherLessonBuilder from "./teacher-lesson-builder";
 
 const STORAGE_KEY = "smart-lotus-students-v2";
 const MAX_SCORE = 1750;
@@ -53,13 +56,16 @@ type StudentManagementProps = {
   classLabel?: string;
   classTitle?: string;
   classSubtitle?: string;
+  classStartDate?: string | null;
+  classEndDate?: string | null;
   onBack?: () => void;
   serverManaged?: boolean;
   onOpenQr?: () => void;
 };
 
-export default function StudentManagement({ classId, classLabel, classTitle, classSubtitle, onBack, serverManaged = false, onOpenQr }: StudentManagementProps = {}) {
+export default function StudentManagement({ classId, classLabel, classTitle, classSubtitle, classStartDate, classEndDate, onBack, serverManaged = false, onOpenQr }: StudentManagementProps = {}) {
   const [students, setStudents] = useState<Student[]>(serverManaged ? [] : loadStudents);
+  const [learningStats, setLearningStats] = useState<StudentLearningStatItem[]>([]);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | StudentStatus>("all");
   const [classFilter, setClassFilter] = useState("all");
@@ -71,6 +77,32 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
   const [inviteNotice, setInviteNotice] = useState("");
   const [inviting, setInviting] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [activeTab, setActiveTab] = useState<"students" | "materials" | "lessons" | "stats">("students");
+  const [materials, setMaterials] = useState<ClassroomMaterialItem[]>([]);
+  const [loadedMaterialsFor, setLoadedMaterialsFor] = useState<string | null>(null);
+  const [showUploadMaterialModal, setShowUploadMaterialModal] = useState(false);
+  const [courseLessons, setCourseLessons] = useState<CourseLessonRecord[]>([]);
+  const [loadedLessonsFor, setLoadedLessonsFor] = useState<string | null>(null);
+  const materialsLoading = Boolean(serverManaged && classId && loadedMaterialsFor !== classId);
+  const lessonsLoading = Boolean(serverManaged && classId && loadedLessonsFor !== classId);
+  const toastTimerRef = useRef<number | null>(null);
+
+  function showToast(msg: string) {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setInviteNotice(msg);
+    if (msg) {
+      toastTimerRef.current = window.setTimeout(() => {
+        setInviteNotice("");
+        toastTimerRef.current = null;
+      }, 3500);
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   async function handleSeedStudents() {
     if (!classId) return;
@@ -80,7 +112,7 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
       const res = await smartLotusApi.seedClassroomStudents(classId);
       const { students: members } = await smartLotusApi.getClassroom(classId);
       setStudents(members);
-      setInviteNotice(res.message);
+      showToast(res.message);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Không thể nạp học sinh mẫu");
     } finally {
@@ -90,12 +122,34 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
 
   useEffect(() => {
     if (!serverManaged || !classId) return;
-    void smartLotusApi.getClassroom(classId).then(({ students: members }) => {
+    let active = true;
+    void smartLotusApi.getClassroom(classId).then(({ students: members, learningStats: statsRows }) => {
+      if (!active) return;
       setStudents(members);
+      setLearningStats(statsRows || []);
       setLoadError("");
     }).catch((error: unknown) => {
-      setLoadError(error instanceof Error ? error.message : "Không thể tải danh sách học sinh");
+      if (active) setLoadError(error instanceof Error ? error.message : "Không thể tải danh sách học sinh");
     });
+
+    void smartLotusApi.getClassroomMaterials(classId).then((res) => {
+      if (!active) return;
+      setMaterials(res.materials || []);
+    }).catch(() => {
+      if (active) setMaterials([]);
+    }).finally(() => {
+      if (active) setLoadedMaterialsFor(classId);
+    });
+
+    void smartLotusApi.getCourseLessons(classId).then((res) => {
+      if (!active) return;
+      setCourseLessons(res.lessons || []);
+    }).catch(() => {
+      if (active) setCourseLessons([]);
+    }).finally(() => {
+      if (active) setLoadedLessonsFor(classId);
+    });
+    return () => { active = false; };
   }, [classId, serverManaged]);
 
   useEffect(() => {
@@ -161,7 +215,7 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
         const exists = current.some((student) => student.id === savedStudent.id);
         return exists ? current.map((student) => (student.id === savedStudent.id ? savedStudent : student)) : [...current, savedStudent];
       });
-      setInviteNotice(res.message || `Đã thêm học sinh ${input.fullName} vào CSDL!`);
+      showToast(res.message || `Đã thêm học sinh ${input.fullName} vào CSDL!`);
     } else {
       setStudents((current) => {
         const exists = current.some((student) => student.id === input.id);
@@ -177,8 +231,7 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
         setStudents((current) => current.filter((student) => student.id !== id));
         setDetail((current) => (current?.id === id ? null : current));
         setConfirmDelete(null);
-        setInviteNotice("Đã xóa học sinh khỏi lớp học.");
-        setTimeout(() => setInviteNotice(""), 4000);
+        showToast("Đã xóa học sinh khỏi lớp học.");
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : "Không thể xóa học sinh khỏi lớp");
       }
@@ -199,11 +252,11 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
   async function handleAddByCode(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!classId || !inviteCode.trim()) {
-      setInviteNotice("Vui lòng nhập mã ID học sinh (VD: HS-00000001).");
+      showToast("Vui lòng nhập mã ID học sinh (VD: HS-00000001).");
       return;
     }
     setInviting(true);
-    setInviteNotice("");
+    showToast("");
     try {
       const res = await smartLotusApi.addStudentToClassroom(classId, {
         mode: "byCode",
@@ -219,10 +272,9 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
         setStudents(members);
       }
       setInviteCode("");
-      setInviteNotice(res.message || "Đã thêm học sinh vào lớp thành công!");
-      setTimeout(() => setInviteNotice(""), 4000);
+      showToast(res.message || "Đã thêm học sinh vào lớp thành công!");
     } catch (error) {
-      setInviteNotice(error instanceof Error ? error.message : "Không thể thêm học sinh.");
+      showToast(error instanceof Error ? error.message : "Không thể thêm học sinh.");
     } finally {
       setInviting(false);
     }
@@ -230,258 +282,648 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
 
   async function handleSendInvite() {
     if (!classId || !inviteCode.trim()) {
-      setInviteNotice("Vui lòng nhập mã ID học sinh để gửi lời mời.");
+      showToast("Vui lòng nhập mã ID học sinh để gửi lời mời.");
       return;
     }
     setInviting(true);
-    setInviteNotice("");
+    showToast("");
     try {
       await smartLotusApi.inviteStudent(classId, inviteCode.trim());
       setInviteCode("");
-      setInviteNotice("Đã gửi lời mời. Học sinh cần chấp nhận để vào lớp.");
-      setTimeout(() => setInviteNotice(""), 4000);
+      showToast("Đã gửi lời mời. Học sinh cần chấp nhận để vào lớp.");
     } catch (error) {
-      setInviteNotice(error instanceof Error ? error.message : "Không thể gửi lời mời.");
+      showToast(error instanceof Error ? error.message : "Không thể gửi lời mời.");
     } finally {
       setInviting(false);
     }
   }
 
   return (
-    <div className="view-stack">
-      <section className="page-intro student-mgmt-intro">
-        <div className="student-mgmt-heading">
-          {onBack && <button className="icon-button" onClick={onBack} aria-label="Quay lại"><Icon name="arrow" className="rotate-left" /></button>}
-          <div>
-            <span className="eyebrow purple"><Icon name="school" size={16} /> {classId ? `LỚP ${classLabel ?? classId} · ${scopedStudents.length} HỌC SINH` : "QUẢN LÝ HỌC SINH"}</span>
-            <h1>{classTitle ?? "Hồ sơ lớp học"}</h1>
-            <p>{classSubtitle ?? "Xem thông tin cá nhân, theo dõi điểm số, tiến độ và trạng thái của từng học sinh."}</p>
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
-          {serverManaged && classId && (
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => void handleSeedStudents()}
-              disabled={seeding}
-              style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
-            >
-              <Icon name="sparkles" size={14} />
-              {seeding ? "Đang nạp..." : "⚡ Nạp 5 HS mẫu"}
-            </button>
-          )}
-          {onOpenQr && (
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={onOpenQr}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                color: "#7c3aed",
-                borderColor: "#c084fc",
-                background: "#faf5ff",
-                fontWeight: 750,
-              }}
-              title="Xem và tải mã QR tham gia lớp học"
-            >
-              <span>📷</span>
-              <span>Mã QR lớp</span>
-            </button>
-          )}
-          <button className="primary-button" onClick={() => setModal({ mode: "add" })}>
-            <Icon name="plus" /> Thêm học sinh
-          </button>
-        </div>
-      </section>
-      {loadError && <p className="student-form-error" role="alert">{loadError}</p>}
-      {serverManaged && (
-        <div className="classroom-invite-bar">
-          <div className="classroom-invite-meta">
-            <span className="class-badge">Lớp {classLabel ?? classId}</span>
-            <span style={{ fontSize: "13px", fontWeight: 600, color: "#374151" }}>
-              Thêm nhanh học sinh bằng mã ID:
-            </span>
-          </div>
-
-          <form
-            onSubmit={(event) => void handleAddByCode(event)}
-            className="classroom-invite-inputs"
-          >
-            <input
-              aria-label="Mã ID học sinh"
-              value={inviteCode}
-              onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
-              maxLength={11}
-              placeholder="HS-00000001"
-              disabled={inviting}
-            />
-            <button
-              type="submit"
-              className="btn-quick-add"
-              disabled={inviting}
-            >
-              <Icon name="plus" size={14} />
-              <span>{inviting ? "Đang xử lý..." : "Thêm vào lớp"}</span>
-            </button>
-            <button
-              type="button"
-              className="btn-invite"
-              onClick={() => void handleSendInvite()}
-              disabled={inviting}
-              title="Gửi lời mời để học sinh tự xác nhận"
-            >
-              <span>Gửi lời mời</span>
-            </button>
-          </form>
-
-          {inviteNotice && (
-            <div className="classroom-invite-status" role="status">
-              <span>{inviteNotice}</span>
-              <button
-                type="button"
-                onClick={() => setInviteNotice("")}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  cursor: "pointer",
-                  color: "inherit",
-                  fontWeight: 700,
-                  fontSize: "14px",
-                  padding: "0 4px",
-                  lineHeight: 1,
-                }}
-                aria-label="Đóng thông báo"
-              >
-                ✕
+    <div className="view-stack" style={{ gap: "14px" }}>
+      {/* Compact Header + Tabs */}
+      <section
+        className="card"
+        style={{
+          padding: "16px 20px 0",
+          background: "linear-gradient(120deg, #ffffff 0%, #f5f8ff 100%)",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "14px",
+            flexWrap: "wrap",
+            paddingBottom: "14px",
+          }}
+        >
+          <div className="student-mgmt-heading">
+            {onBack && (
+              <button className="icon-button" onClick={onBack} aria-label="Quay lại">
+                <Icon name="arrow" className="rotate-left" />
               </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      <section className="stat-grid">
-        <MiniStat icon="users" tone="purple" value={String(stats.total)} label="Tổng học sinh" change={classId ? `Lớp ${classId}` : `${classes.length} lớp học`} />
-        <MiniStat icon="target" tone="green" value={String(stats.averageScore)} label="Điểm trung bình" change={`Thang điểm ${MAX_SCORE}`} />
-        <MiniStat icon="chart" tone="blue" value={`${stats.averageProgress}%`} label="Tiến độ trung bình" change="Toàn khối" />
-        <MiniStat icon="flame" tone="orange" value={String(stats.needSupport)} label="Cần hỗ trợ" change="Cần quan tâm sớm" />
-      </section>
-
-      <section className="card student-mgmt-card">
-        <div className="card-heading">
-          <div>
-            <span className="section-kicker">DANH SÁCH HỌC SINH</span>
-            <h2>Quản lý điểm · tiến độ · trạng thái</h2>
-          </div>
-          <span className="student-mgmt-count">{filtered.length} / {scopedStudents.length} học sinh</span>
-        </div>
-
-        <div className="student-mgmt-toolbar">
-          <div className="search-box">
-            <Icon name="search" size={16} />
-            <input
-              type="text"
-              placeholder="Tìm theo tên, email, phụ huynh..."
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              aria-label="Tìm kiếm học sinh"
-            />
-          </div>
-          {!classId && (
-            <select className="toolbar-select" value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label="Lọc theo lớp">
-              <option value="all">Tất cả lớp</option>
-              {classes.map((className) => <option key={className} value={className}>Lớp {className}</option>)}
-            </select>
-          )}
-          <select className="toolbar-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as "all" | StudentStatus)} aria-label="Lọc theo trạng thái">
-            <option value="all">Tất cả trạng thái</option>
-            {studentStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
-          </select>
-        </div>
-
-        <div className="student-mgmt-table-wrap">
-          <div className="student-mgmt-table">
-            <div className="smt-head">
-              <span>Học sinh</span>
-              <span>Thông tin cá nhân</span>
-              <span>Điểm</span>
-              <span>Tiến độ</span>
-              <span>Trạng thái</span>
-              <span>Thao tác</span>
-            </div>
-            {filtered.length === 0 ? (
-              <div className="smt-empty">
-                <Icon name="search" size={26} />
-                <strong>{serverManaged ? "Lớp học chưa có học sinh nào" : "Không tìm thấy học sinh"}</strong>
-                <p>{serverManaged ? "Mời học sinh bằng mã ID ở trên, hoặc bấm nạp nhanh 5 học sinh mẫu vào CSDL để thử nghiệm ngay." : "Thử thay đổi bộ lọc hoặc từ khoá tìm kiếm."}</p>
-                {serverManaged && classId && (
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => void handleSeedStudents()}
-                    disabled={seeding}
-                    style={{ marginTop: "12px", display: "inline-flex", alignItems: "center", gap: "6px" }}
-                  >
-                    <Icon name="sparkles" size={15} />
-                    {seeding ? "Đang nạp học sinh..." : "⚡ Nạp nhanh 5 học sinh mẫu vào lớp"}
-                  </button>
-                )}
-              </div>
-            ) : (
-              filtered.map((student) => (
-                <div
-                  className="smt-row"
-                  key={student.id}
-                  onClick={() => setDetail(student)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") setDetail(student);
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span className="eyebrow purple" style={{ marginBottom: 0 }}>
+                  <Icon name="school" size={14} /> {classId ? `LỚP ${classLabel ?? classId}` : "QUẢN LÝ HỌC SINH"}
+                </span>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    padding: "3px 10px",
+                    borderRadius: "999px",
+                    background: "#f3effb",
+                    color: "#5b21b6",
+                    fontSize: "11px",
+                    fontWeight: 750,
                   }}
                 >
-                  <span className="smt-student">
-                    <i className="student-avatar smt-avatar">{initialsOf(student.fullName)}</i>
-                    <span className="smt-student-copy">
-                      <strong>{student.fullName}</strong>
-                      <small>{student.email}</small>
-                      {student.studentCode && <small className="student-code">Mã ID: <strong>{student.studentCode}</strong></small>}
-                      <span className="class-chip">Lớp {student.className}</span>
+                  {scopedStudents.length} học sinh
+                </span>
+                {serverManaged && classId && (
+                  <>
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        padding: "3px 10px",
+                        borderRadius: "999px",
+                        background: "#ecfeff",
+                        color: "#0e7490",
+                        fontSize: "11px",
+                        fontWeight: 750,
+                      }}
+                    >
+                      {materials.length} tài liệu
                     </span>
-                  </span>
-                  <span className="smt-info">
-                    <span><Icon name="calendar" /> {formatDate(student.birthDate)} · {ageOf(student.birthDate)} · {student.gender}</span>
-                    <span><Icon name="users" /> {student.parentName}</span>
-                    <span><Icon name="phone" /> {student.parentPhone}</span>
-                  </span>
-                  <span className="smt-score">
-                    {student.score}
-                    <small>Điểm tích luỹ</small>
-                  </span>
-                  <span className="smt-progress">
-                    <i><b style={{ width: `${progressOf(student)}%` }} /></i>
-                    <span>{progressOf(student)}%</span>
-                  </span>
-                  {serverManaged ? (
-                    <span className="student-status-readonly">{student.status}</span>
-                  ) : (
-                    <StatusSelect value={student.status} onChange={(status) => updateStatus(student.id, status)} />
-                  )}
-                  <span className="smt-actions" onClick={(event) => event.stopPropagation()}>
-                    <button className="smt-action" aria-label={`Sửa ${student.fullName}`} onClick={() => setModal({ mode: "edit", student })}>
-                      <Icon name="edit" size={15} />
-                    </button>
-                    <button className="smt-action danger" aria-label={`Xoá ${student.fullName}`} onClick={() => setConfirmDelete(student)}>
-                      <Icon name="trash" size={15} />
-                    </button>
-                  </span>
-                </div>
-              ))
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        padding: "3px 10px",
+                        borderRadius: "999px",
+                        background: "#fef3c7",
+                        color: "#92400e",
+                        fontSize: "11px",
+                        fontWeight: 750,
+                      }}
+                    >
+                      {courseLessons.length} bài học
+                    </span>
+                  </>
+                )}
+              </div>
+              <h1 style={{ margin: "6px 0 2px", fontSize: "20px", lineHeight: 1.25 }}>
+                {classTitle ?? "Hồ sơ lớp học"}
+              </h1>
+              {classSubtitle && (
+                <p style={{ margin: 0, fontSize: "12.5px", color: "#6b7280" }}>{classSubtitle}</p>
+              )}
+              {(classStartDate || classEndDate) && (
+                <p style={{ margin: "3px 0 0", fontSize: "12px", color: "#6d28d9", fontWeight: 650 }}>
+                  📅 Thời gian lớp: {classStartDate ? new Date(classStartDate).toLocaleDateString("vi-VN") : "—"} → {classEndDate ? new Date(classEndDate).toLocaleDateString("vi-VN") : "Chưa đặt"}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            {onOpenQr && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onOpenQr}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  color: "#7c3aed",
+                  borderColor: "#d8b4fe",
+                  background: "#faf5ff",
+                  fontWeight: 750,
+                }}
+                title="Xem và tải mã QR tham gia lớp học"
+              >
+                <span>📷</span>
+                <span>Mã QR lớp</span>
+              </button>
+            )}
+            {activeTab === "materials" && serverManaged && classId ? (
+              <button className="primary-button" onClick={() => setShowUploadMaterialModal(true)}>
+                <Icon name="plus" /> Đăng tài liệu
+              </button>
+            ) : (activeTab === "lessons" || activeTab === "stats") && serverManaged && classId ? null : (
+              <button className="primary-button" onClick={() => setModal({ mode: "add" })}>
+                <Icon name="plus" /> Thêm học sinh
+              </button>
             )}
           </div>
         </div>
+
+        {serverManaged && classId && (
+          <div
+            role="tablist"
+            aria-label="Chức năng lớp học"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              borderTop: "1px solid #ede9f5",
+              paddingTop: "10px",
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "students"}
+              onClick={() => setActiveTab("students")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "8px 14px 10px",
+                border: 0,
+                borderBottom: activeTab === "students" ? "2.5px solid #7c3aed" : "2.5px solid transparent",
+                background: "transparent",
+                color: activeTab === "students" ? "#6d28d9" : "#6b7280",
+                fontSize: "13px",
+                fontWeight: 750,
+                cursor: "pointer",
+              }}
+            >
+              <span>👥 Học sinh</span>
+              <span
+                style={{
+                  padding: "1px 7px",
+                  borderRadius: "999px",
+                  background: activeTab === "students" ? "#ede9fe" : "#f3f0f8",
+                  color: activeTab === "students" ? "#6d28d9" : "#6b7280",
+                  fontSize: "11px",
+                  fontWeight: 800,
+                }}
+              >
+                {scopedStudents.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "materials"}
+              onClick={() => setActiveTab("materials")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "8px 14px 10px",
+                border: 0,
+                borderBottom: activeTab === "materials" ? "2.5px solid #7c3aed" : "2.5px solid transparent",
+                background: "transparent",
+                color: activeTab === "materials" ? "#6d28d9" : "#6b7280",
+                fontSize: "13px",
+                fontWeight: 750,
+                cursor: "pointer",
+              }}
+            >
+              <span>📚 Tài liệu công khai</span>
+              <span
+                style={{
+                  padding: "1px 7px",
+                  borderRadius: "999px",
+                  background: activeTab === "materials" ? "#ede9fe" : "#f3f0f8",
+                  color: activeTab === "materials" ? "#6d28d9" : "#6b7280",
+                  fontSize: "11px",
+                  fontWeight: 800,
+                }}
+              >
+                {materials.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "lessons"}
+              onClick={() => setActiveTab("lessons")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "8px 14px 10px",
+                border: 0,
+                borderBottom: activeTab === "lessons" ? "2.5px solid #7c3aed" : "2.5px solid transparent",
+                background: "transparent",
+                color: activeTab === "lessons" ? "#6d28d9" : "#6b7280",
+                fontSize: "13px",
+                fontWeight: 750,
+                cursor: "pointer",
+              }}
+            >
+              <span>✨ Tạo bài học</span>
+              <span
+                style={{
+                  padding: "1px 7px",
+                  borderRadius: "999px",
+                  background: activeTab === "lessons" ? "#ede9fe" : "#f3f0f8",
+                  color: activeTab === "lessons" ? "#6d28d9" : "#6b7280",
+                  fontSize: "11px",
+                  fontWeight: 800,
+                }}
+              >
+                {courseLessons.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "stats"}
+              onClick={() => setActiveTab("stats")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "8px 14px 10px",
+                border: 0,
+                borderBottom: activeTab === "stats" ? "2.5px solid #7c3aed" : "2.5px solid transparent",
+                background: "transparent",
+                color: activeTab === "stats" ? "#6d28d9" : "#6b7280",
+                fontSize: "13px",
+                fontWeight: 750,
+                cursor: "pointer",
+              }}
+            >
+              <span>📊 Thống kê</span>
+            </button>
+          </div>
+        )}
       </section>
+
+      {loadError && <p className="student-form-error" role="alert">{loadError}</p>}
+
+      {activeTab === "stats" && serverManaged && classId ? (
+        <section className="card" style={{ padding: "20px 22px", display: "flex", flexDirection: "column", gap: "16px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
+            <div>
+              <span className="section-kicker">📊 BÁO CÁO &amp; THỐNG KÊ LỚP HỌC</span>
+              <h2 style={{ margin: "2px 0 0", fontSize: "16.5px" }}>Số lượng học sinh &amp; Kết quả học tập</h2>
+            </div>
+            {(classStartDate || classEndDate) && (
+              <span
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: "8px",
+                  background: "#f5f3ff",
+                  color: "#6d28d9",
+                  fontSize: "12px",
+                  fontWeight: 700,
+                }}
+              >
+                📅 {classStartDate ? new Date(classStartDate).toLocaleDateString("vi-VN") : "—"} → {classEndDate ? new Date(classEndDate).toLocaleDateString("vi-VN") : "Chưa đặt"}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "10px" }}>
+            <CompactStat icon="users" tone="purple" value={String(scopedStudents.length)} label="SL học sinh" />
+            <CompactStat icon="chart" tone="blue" value={String(courseLessons.length)} label="Bài học đã tạo" />
+            <CompactStat
+              icon="target"
+              tone="green"
+              value={(() => {
+                const scored = learningStats.filter((s) => s.tenScaleScore !== null);
+                if (scored.length === 0) return "—";
+                const avg = scored.reduce((sum, s) => sum + (s.tenScaleScore ?? 0), 0) / scored.length;
+                return `${avg.toFixed(1)} / 10`;
+              })()}
+              label="Điểm học tập TB"
+            />
+            <CompactStat
+              icon="flame"
+              tone="orange"
+              value={String(learningStats.filter((s) => s.rating === "Xuất sắc" || s.rating === "Đang tiến bộ").length)}
+              label="Đạt Khá / Xuất sắc"
+            />
+          </div>
+
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "660px", fontSize: "13px" }}>
+              <thead>
+                <tr style={{ background: "#f8f7fa", color: "#6b7280", fontSize: "11px", textTransform: "uppercase", textAlign: "left" }}>
+                  <th style={{ padding: "10px 12px", borderRadius: "8px 0 0 8px", width: "56px" }}>STT</th>
+                  <th style={{ padding: "10px 12px" }}>Họ tên học sinh</th>
+                  <th style={{ padding: "10px 12px" }}>Bài học đã xong</th>
+                  <th style={{ padding: "10px 12px" }}>Điểm học tập</th>
+                  <th style={{ padding: "10px 12px", borderRadius: "0 8px 8px 0" }}>Đánh giá</th>
+                </tr>
+              </thead>
+              <tbody>
+                {learningStats.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ padding: "28px 12px", textAlign: "center", color: "#6b7280" }}>
+                      Chưa có học sinh nào trong lớp để thống kê kết quả học tập.
+                    </td>
+                  </tr>
+                ) : (
+                  learningStats.map((row, idx) => {
+                    const pillColor =
+                      row.rating === "Xuất sắc"
+                        ? { bg: "#ecfdf5", color: "#047857" }
+                        : row.rating === "Đang tiến bộ"
+                        ? { bg: "#eff6ff", color: "#1d4ed8" }
+                        : row.rating === "Ổn định"
+                        ? { bg: "#fefce8", color: "#a16207" }
+                        : row.rating === "Cần hỗ trợ"
+                        ? { bg: "#fef2f2", color: "#dc2626" }
+                        : { bg: "#f3f4f6", color: "#6b7280" };
+                    return (
+                      <tr key={row.studentId} style={{ borderBottom: "1px solid #efedf2" }}>
+                        <td style={{ padding: "12px", fontWeight: 800, color: "#6d28d9" }}>{idx + 1}</td>
+                        <td style={{ padding: "12px" }}>
+                          <strong style={{ display: "block", color: "#1f1833" }}>{row.fullName}</strong>
+                          <small style={{ color: "#6b7280", fontSize: "11px" }}>
+                            {row.studentCode || row.email}
+                          </small>
+                        </td>
+                        <td style={{ padding: "12px", color: "#374151", fontWeight: 600 }}>
+                          {row.lessonsDone} / {row.totalClassLessons} bài
+                          {row.totalClassAssignments > 0 && (
+                            <small style={{ display: "block", color: "#6b7280", fontWeight: 400, fontSize: "11px" }}>
+                              {row.assignmentsDone}/{row.totalClassAssignments} bài tập lớp
+                            </small>
+                          )}
+                        </td>
+                        <td style={{ padding: "12px" }}>
+                          {row.tenScaleScore !== null ? (
+                            <strong style={{ fontSize: "14.5px", color: "#4c1d95" }}>{row.tenScaleScore} / 10</strong>
+                          ) : row.quizScore > 0 ? (
+                            <strong style={{ fontSize: "13.5px", color: "#4c1d95" }}>{row.quizScore} điểm</strong>
+                          ) : (
+                            <span style={{ color: "#9ca3af" }}>Chưa có điểm</span>
+                          )}
+                        </td>
+                        <td style={{ padding: "12px" }}>
+                          <span
+                            style={{
+                              display: "inline-block",
+                              padding: "3px 9px",
+                              borderRadius: "999px",
+                              background: pillColor.bg,
+                              color: pillColor.color,
+                              fontSize: "11px",
+                              fontWeight: 800,
+                              marginBottom: "4px",
+                            }}
+                          >
+                            {row.rating}
+                          </span>
+                          <div style={{ fontSize: "12px", color: "#4b5563", lineHeight: 1.4 }}>{row.evaluation}</div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : activeTab === "lessons" && serverManaged && classId ? (
+        <TeacherLessonBuilder
+          classroomId={classId}
+          lessons={courseLessons}
+          loading={lessonsLoading}
+          onLessonsChange={setCourseLessons}
+          onToast={(msg) => showToast(msg)}
+        />
+      ) : activeTab === "materials" && serverManaged && classId ? (
+        <ClassroomMaterialsPanel
+          classroomId={classId}
+          materials={materials}
+          loading={materialsLoading}
+          onMaterialsChange={setMaterials}
+          onToast={(msg) => showToast(msg)}
+          showUploadModal={showUploadMaterialModal}
+          onOpenUpload={() => setShowUploadMaterialModal(true)}
+          onCloseUpload={() => setShowUploadMaterialModal(false)}
+        />
+      ) : (
+        <>
+          {/* Dải thống kê gọn 1 hàng ngang */}
+          <section
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+              gap: "10px",
+            }}
+          >
+            <CompactStat icon="users" tone="purple" value={String(stats.total)} label="Tổng học sinh" />
+            <CompactStat icon="target" tone="green" value={String(stats.averageScore)} label={`Điểm TB / ${MAX_SCORE}`} />
+            <CompactStat icon="chart" tone="blue" value={`${stats.averageProgress}%`} label="Tiến độ TB" />
+            <CompactStat icon="flame" tone="orange" value={String(stats.needSupport)} label="Cần hỗ trợ" />
+          </section>
+
+          <section className="card student-mgmt-card" style={{ padding: "18px 20px" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <span className="section-kicker">DANH SÁCH HỌC SINH</span>
+                <h2 style={{ margin: "2px 0 0", fontSize: "15.5px" }}>Quản lý điểm · tiến độ · trạng thái</h2>
+              </div>
+
+              {serverManaged && (
+                <form
+                  onSubmit={(event) => void handleAddByCode(event)}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    flexWrap: "wrap",
+                    padding: "5px",
+                    border: "1px solid #e9e2f6",
+                    borderRadius: "12px",
+                    background: "#faf8ff",
+                  }}
+                >
+                  <input
+                    aria-label="Mã ID học sinh"
+                    value={inviteCode}
+                    onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
+                    maxLength={11}
+                    placeholder="Nhập mã HS-00000001..."
+                    disabled={inviting}
+                    style={{
+                      width: "175px",
+                      height: "34px",
+                      padding: "0 10px",
+                      border: "1px solid #dfd7ee",
+                      borderRadius: "8px",
+                      background: "#ffffff",
+                      fontSize: "12px",
+                      textTransform: "uppercase",
+                      outline: "none",
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={inviting}
+                    style={{
+                      height: "34px",
+                      padding: "0 12px",
+                      borderRadius: "8px",
+                      border: 0,
+                      background: "#7c3aed",
+                      color: "#ffffff",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                    }}
+                  >
+                    <Icon name="plus" size={14} />
+                    <span>{inviting ? "Đang thêm..." : "Thêm nhanh"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSendInvite()}
+                    disabled={inviting}
+                    title="Gửi lời mời để học sinh tự xác nhận"
+                    style={{
+                      height: "34px",
+                      padding: "0 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #d8b4fe",
+                      background: "#ffffff",
+                      color: "#6d28d9",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Gửi lời mời
+                  </button>
+                </form>
+              )}
+            </div>
+
+            <div className="student-mgmt-toolbar" style={{ marginTop: "14px" }}>
+              <div className="search-box">
+                <Icon name="search" size={16} />
+                <input
+                  type="text"
+                  placeholder="Tìm theo tên, email, phụ huynh..."
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  aria-label="Tìm kiếm học sinh"
+                />
+              </div>
+              {!classId && (
+                <select className="toolbar-select" value={classFilter} onChange={(event) => setClassFilter(event.target.value)} aria-label="Lọc theo lớp">
+                  <option value="all">Tất cả lớp</option>
+                  {classes.map((className) => <option key={className} value={className}>Lớp {className}</option>)}
+                </select>
+              )}
+              <select className="toolbar-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as "all" | StudentStatus)} aria-label="Lọc theo trạng thái">
+                <option value="all">Tất cả trạng thái</option>
+                {studentStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+              </select>
+              <span className="student-mgmt-count" style={{ marginLeft: "auto" }}>
+                {filtered.length} / {scopedStudents.length} học sinh
+              </span>
+            </div>
+
+            <div className="student-mgmt-table-wrap">
+              <div className="student-mgmt-table">
+                <div className="smt-head">
+                  <span>Học sinh</span>
+                  <span>Thông tin cá nhân</span>
+                  <span>Điểm</span>
+                  <span>Tiến độ</span>
+                  <span>Trạng thái</span>
+                  <span>Thao tác</span>
+                </div>
+                {filtered.length === 0 ? (
+                  <div className="smt-empty">
+                    <Icon name="search" size={26} />
+                    <strong>{serverManaged ? "Lớp học chưa có học sinh nào" : "Không tìm thấy học sinh"}</strong>
+                    <p>{serverManaged ? "Nhập mã ID học sinh ở góc trên, gửi mã QR lớp, hoặc nạp nhanh 5 học sinh mẫu để thử nghiệm." : "Thử thay đổi bộ lọc hoặc từ khoá tìm kiếm."}</p>
+                    {serverManaged && classId && (
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={() => void handleSeedStudents()}
+                        disabled={seeding}
+                        style={{ marginTop: "12px", display: "inline-flex", alignItems: "center", gap: "6px" }}
+                      >
+                        <Icon name="sparkles" size={15} />
+                        {seeding ? "Đang nạp học sinh..." : "⚡ Nạp nhanh 5 học sinh mẫu"}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  filtered.map((student) => (
+                    <div
+                      className="smt-row"
+                      key={student.id}
+                      onClick={() => setDetail(student)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") setDetail(student);
+                      }}
+                    >
+                      <span className="smt-student">
+                        <i className="student-avatar smt-avatar">{initialsOf(student.fullName)}</i>
+                        <span className="smt-student-copy">
+                          <strong>{student.fullName}</strong>
+                          <small>{student.email}</small>
+                          {student.studentCode && <small className="student-code">Mã ID: <strong>{student.studentCode}</strong></small>}
+                          <span className="class-chip">Lớp {student.className}</span>
+                        </span>
+                      </span>
+                      <span className="smt-info">
+                        <span><Icon name="calendar" /> {formatDate(student.birthDate)} · {ageOf(student.birthDate)} · {student.gender}</span>
+                        <span><Icon name="users" /> {student.parentName}</span>
+                        <span><Icon name="phone" /> {student.parentPhone}</span>
+                      </span>
+                      <span className="smt-score">
+                        {student.score}
+                        <small>Điểm tích luỹ</small>
+                      </span>
+                      <span className="smt-progress">
+                        <i><b style={{ width: `${progressOf(student)}%` }} /></i>
+                        <span>{progressOf(student)}%</span>
+                      </span>
+                      {serverManaged ? (
+                        <span className="student-status-readonly">{student.status}</span>
+                      ) : (
+                        <StatusSelect value={student.status} onChange={(status) => updateStatus(student.id, status)} />
+                      )}
+                      <span className="smt-actions" onClick={(event) => event.stopPropagation()}>
+                        <button className="smt-action" aria-label={`Sửa ${student.fullName}`} onClick={() => setModal({ mode: "edit", student })}>
+                          <Icon name="edit" size={15} />
+                        </button>
+                        <button className="smt-action danger" aria-label={`Xoá ${student.fullName}`} onClick={() => setConfirmDelete(student)}>
+                          <Icon name="trash" size={15} />
+                        </button>
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+        </>
+      )}
 
       {modal && (
         <StudentFormModal
@@ -513,6 +955,34 @@ export default function StudentManagement({ classId, classLabel, classTitle, cla
           onConfirm={() => removeStudent(confirmDelete.id)}
         />
       )}
+
+      {inviteNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: "fixed",
+            bottom: "24px",
+            right: "24px",
+            zIndex: 9999,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "10px",
+            padding: "12px 18px",
+            borderRadius: "14px",
+            background: "linear-gradient(135deg, #4c1d95 0%, #6d28d9 100%)",
+            color: "#ffffff",
+            fontSize: "13px",
+            fontWeight: 700,
+            boxShadow: "0 12px 32px rgba(76, 29, 149, 0.32)",
+            maxWidth: "min(420px, 90vw)",
+            pointerEvents: "none",
+          }}
+        >
+          <Icon name="check" size={16} />
+          <span>{inviteNotice}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -522,11 +992,32 @@ function progressOf(student: Student) {
   return Math.round((student.lessonsCompleted / student.totalLessons) * 100);
 }
 
-function MiniStat({ icon, tone, value, label, change }: { icon: "users" | "target" | "chart" | "flame"; tone: string; value: string; label: string; change: string }) {
+function CompactStat({ icon, tone, value, label }: { icon: "users" | "target" | "chart" | "flame"; tone: string; value: string; label: string }) {
   return (
-    <article className="stat-card">
-      <span className={`stat-icon ${tone}`}><Icon name={icon} /></span>
-      <div><strong>{value}</strong><p>{label}</p><small>{change}</small></div>
+    <article
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "12px",
+        padding: "11px 14px",
+        border: "1px solid #ece8f3",
+        borderRadius: "14px",
+        background: "#ffffff",
+        boxShadow: "0 2px 8px rgba(65, 45, 105, 0.04)",
+      }}
+    >
+      <span
+        className={`stat-icon ${tone}`}
+        style={{ width: "36px", height: "36px", borderRadius: "10px", flex: "0 0 auto" }}
+      >
+        <Icon name={icon} size={17} />
+      </span>
+      <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+        <strong style={{ fontSize: "17px", lineHeight: 1.15, color: "#1f1833" }}>{value}</strong>
+        <span style={{ fontSize: "11px", color: "#7b7386", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          {label}
+        </span>
+      </div>
     </article>
   );
 }

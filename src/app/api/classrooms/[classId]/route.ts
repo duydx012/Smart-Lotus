@@ -1,6 +1,15 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { classroomMemberships, classrooms, quizAttempts, users } from "@/db/schema";
+import {
+  assignmentSubmissions,
+  classroomAssignments,
+  classroomMemberships,
+  classrooms,
+  courseLessonProgress,
+  courseLessons,
+  quizAttempts,
+  users,
+} from "@/db/schema";
 import { deriveStatus, initialsOf } from "@/lib/student-data";
 import { formatStudentCode } from "@/lib/student-code";
 import { getAuthenticatedSupabaseUser, getOrCreateAppUser } from "@/lib/server-user";
@@ -117,9 +126,111 @@ export async function GET(request: Request, { params }: RouteContext) {
 
     const classProfile = await computeClassLearningProfile(classId);
 
+    // Thống kê kết quả học tập theo từng học sinh (Bài học + Test nhỏ + Bài tập lớp)
+    const classLessonRows = await db
+      .select({ id: courseLessons.id })
+      .from(courseLessons)
+      .where(eq(courseLessons.classroomId, classId));
+    const classLessonIds = classLessonRows.map((l) => l.id);
+
+    const progressRows = classLessonIds.length
+      ? await db
+          .select({
+            studentId: courseLessonProgress.studentId,
+            score: courseLessonProgress.score,
+            lessonId: courseLessonProgress.lessonId,
+          })
+          .from(courseLessonProgress)
+          .where(inArray(courseLessonProgress.lessonId, classLessonIds))
+      : [];
+
+    const classAssignRows = await db
+      .select({ id: classroomAssignments.id })
+      .from(classroomAssignments)
+      .where(eq(classroomAssignments.classroomId, classId));
+    const classAssignIds = classAssignRows.map((a) => a.id);
+
+    const assignSubRows = classAssignIds.length
+      ? await db
+          .select({
+            studentId: assignmentSubmissions.studentId,
+            score: assignmentSubmissions.score,
+            correctAnswers: assignmentSubmissions.correctAnswers,
+            totalQuestions: assignmentSubmissions.totalQuestions,
+          })
+          .from(assignmentSubmissions)
+          .where(inArray(assignmentSubmissions.assignmentId, classAssignIds))
+      : [];
+
+    const learningStats = students.map((st) => {
+      const sid = Number(st.id);
+      const myLessons = progressRows.filter((p) => p.studentId === sid);
+      const myAssigns = assignSubRows.filter((s) => s.studentId === sid);
+
+      const miniTestAvg = myLessons.length > 0
+        ? Math.round(myLessons.reduce((sum, p) => sum + p.score, 0) / myLessons.length)
+        : null;
+
+      const assignAvg = myAssigns.length > 0
+        ? Math.round(
+            myAssigns.reduce(
+              (sum, s) => sum + (s.totalQuestions > 0 ? (s.correctAnswers / s.totalQuestions) * 100 : 0),
+              0,
+            ) / myAssigns.length,
+          )
+        : null;
+
+      // Điểm học tập (thang 10 nếu có dữ liệu bài test/bài tập, hoặc điểm tích lũy quiz)
+      let pctScore: number | null = null;
+      if (miniTestAvg !== null && assignAvg !== null) pctScore = Math.round((miniTestAvg + assignAvg) / 2);
+      else if (miniTestAvg !== null) pctScore = miniTestAvg;
+      else if (assignAvg !== null) pctScore = assignAvg;
+
+      const displayTenScale = pctScore !== null ? Number((pctScore / 10).toFixed(1)) : null;
+
+      let rating = "Chưa có bài làm";
+      let evaluation = "Chưa hoàn thành bài test hoặc bài tập nào trong lớp.";
+
+      if (pctScore !== null) {
+        if (pctScore >= 85) {
+          rating = "Xuất sắc";
+          evaluation = `Nắm chắc kiến thức (${myLessons.length}/${classLessonIds.length} bài học · TB ${displayTenScale}/10). Phát huy tốt!`;
+        } else if (pctScore >= 70) {
+          rating = "Đang tiến bộ";
+          evaluation = `Hiểu bài khá tốt (${myLessons.length}/${classLessonIds.length} bài học · TB ${displayTenScale}/10).`;
+        } else if (pctScore >= 50) {
+          rating = "Ổn định";
+          evaluation = `Đạt mức trung bình (${displayTenScale}/10). Nên xem lại phần ví dụ và làm thêm test nhỏ.`;
+        } else {
+          rating = "Cần hỗ trợ";
+          evaluation = `Kết quả còn thấp (${displayTenScale}/10). Giáo viên nên nhắc ôn lại bài học trước khi sang bài mới.`;
+        }
+      } else if (st.lessonsCompleted > 0) {
+        rating = st.status;
+        evaluation = `Đã làm ${st.lessonsCompleted} lượt luyện tập chung (${st.score} điểm tích lũy).`;
+      }
+
+      return {
+        studentId: st.id,
+        studentCode: st.studentCode,
+        fullName: st.fullName,
+        email: st.email,
+        lessonsDone: myLessons.length,
+        totalClassLessons: classLessonIds.length,
+        assignmentsDone: myAssigns.length,
+        totalClassAssignments: classAssignIds.length,
+        miniTestAvg,
+        tenScaleScore: displayTenScale,
+        quizScore: st.score,
+        rating,
+        evaluation,
+      };
+    });
+
     return Response.json({
       classroom: { ...classroom, id: String(classroom.id) },
       students,
+      learningStats,
       initials: students.map((student) => ({ id: student.id, value: initialsOf(student.fullName) })),
       classProfile,
     });

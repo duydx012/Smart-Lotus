@@ -13,6 +13,7 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 import type { PlacementResult } from "@/lib/placement";
+import type { CourseMiniTestQuestion, GeneratedLessonContent } from "@/lib/course-lesson-types";
 
 export const userRoleEnum = pgEnum("user_role", ["student", "teacher", "admin"]);
 export const difficultyEnum = pgEnum("difficulty", ["A", "B", "C", "D", "E"]);
@@ -94,6 +95,8 @@ export const classrooms = pgTable(
     joinCode: varchar("join_code", { length: 12 }).notNull().unique(),
     isExtra: boolean("is_extra").notNull().default(false),
     schedule: varchar("schedule", { length: 120 }),
+    startDate: varchar("start_date", { length: 30 }),
+    endDate: varchar("end_date", { length: 30 }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("classrooms_teacher_label_idx").on(table.teacherId, table.label)],
@@ -281,6 +284,51 @@ export const classroomNotifications = pgTable(
   (table) => [index("classroom_notifications_recipient_idx").on(table.recipientId, table.isRead)],
 ).enableRLS();
 
+export const courseLessons = pgTable(
+  "course_lessons",
+  {
+    id: serial("id").primaryKey(),
+    teacherId: integer("teacher_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    classroomId: integer("classroom_id").references(() => classrooms.id, { onDelete: "set null" }),
+    lessonNumber: integer("lesson_number").notNull().default(1),
+    title: varchar("title", { length: 180 }).notNull(),
+    curriculumLevel: integer("curriculum_level").notNull().default(1),
+    privateDocName: varchar("private_doc_name", { length: 255 }),
+    privateDocUrl: text("private_doc_url"),
+    privateDocText: text("private_doc_text"),
+    privateDocUpdatedAt: timestamp("private_doc_updated_at", { withTimezone: true }),
+    publicDocName: varchar("public_doc_name", { length: 255 }),
+    publicDocUrl: text("public_doc_url"),
+    publicDocNotes: text("public_doc_notes"),
+    lessonContent: jsonb("lesson_content").$type<GeneratedLessonContent>(),
+    miniTest: jsonb("mini_test").$type<CourseMiniTestQuestion[]>().notNull().default([]),
+    isPublished: boolean("is_published").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("course_lessons_teacher_idx").on(table.teacherId, table.lessonNumber)],
+).enableRLS();
+
+export const courseLessonProgress = pgTable(
+  "course_lesson_progress",
+  {
+    id: serial("id").primaryKey(),
+    lessonId: integer("lesson_id")
+      .notNull()
+      .references(() => courseLessons.id, { onDelete: "cascade" }),
+    studentId: integer("student_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    score: integer("score").notNull().default(0),
+    correctCount: integer("correct_count").notNull().default(0),
+    totalQuestions: integer("total_questions").notNull().default(0),
+    completedAt: timestamp("completed_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex("course_lesson_progress_idx").on(table.lessonId, table.studentId)],
+).enableRLS();
+
 export type User = typeof users.$inferSelect;
 export type Lesson = typeof lessons.$inferSelect;
 export type QuizAttempt = typeof quizAttempts.$inferSelect;
@@ -288,3 +336,5 @@ export type ClassroomPost = typeof classroomPosts.$inferSelect;
 export type ClassroomComment = typeof classroomComments.$inferSelect;
 export type ClassroomMaterial = typeof classroomMaterials.$inferSelect;
 export type ClassroomNotification = typeof classroomNotifications.$inferSelect;
+export type CourseLesson = typeof courseLessons.$inferSelect;
+export type CourseLessonProgress = typeof courseLessonProgress.$inferSelect;

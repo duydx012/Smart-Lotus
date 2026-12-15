@@ -1257,8 +1257,12 @@ export default function SmartLotusApp() {
                 aria-expanded={notificationsOpen}
                 aria-haspopup="dialog"
                 onClick={() => {
-                  setNotificationsOpen((open) => !open);
+                  const nextOpen = !notificationsOpen;
+                  setNotificationsOpen(nextOpen);
                   setProfileOpen(false);
+                  if (nextOpen && (role === "teacher" || role === "admin")) {
+                    void fetchTeacherRequests();
+                  }
                 }}
               >
                 <Icon name="bell" />
@@ -1319,11 +1323,22 @@ export default function SmartLotusApp() {
                             setActivityNotifications((prev) =>
                               prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
                             );
-                            setTeacherView("extra_classes");
-                            setTargetFeedClassId(notif.classroomId);
-                            setTargetFeedPostId(notif.linkId || null);
                             setNotificationsOpen(false);
-                            setToast("Đang mở bài viết trên bảng tin lớp...");
+                            if (notif.type === "join_request") {
+                              const matchingReq = teacherRequests.find(
+                                (r) => r.status === "pending" && (String(notif.linkId) === r.id || Number(r.classroom.id) === notif.classroomId)
+                              );
+                              if (matchingReq) {
+                                setSelectedRequestModal(matchingReq);
+                              } else {
+                                setTeacherView("extra_classes");
+                              }
+                            } else {
+                              setTeacherView("extra_classes");
+                              setTargetFeedClassId(notif.classroomId);
+                              setTargetFeedPostId(notif.linkId || null);
+                              setToast("Đang mở bài viết trên bảng tin lớp...");
+                            }
                           }}
                         >
                           <i className="notification-item-dot" style={{ background: "#8b5cf6" }} />

@@ -25,6 +25,7 @@ export async function GET(request: Request, { params }: RouteContext) {
     if (!classroom) return Response.json({ message: "Không tìm thấy lớp học" }, { status: 404 });
 
     const isTeacher = user.role === "admin" || (user.role === "teacher" && classroom.teacherId === user.id);
+    let isMember = isTeacher;
     if (!isTeacher) {
       const [membership] = await db
         .select()
@@ -32,10 +33,16 @@ export async function GET(request: Request, { params }: RouteContext) {
         .where(and(eq(classroomMemberships.classroomId, classId), eq(classroomMemberships.studentId, user.id)))
         .limit(1);
 
-      if (!membership) {
+      if (membership) {
+        isMember = true;
+      } else if (classroom.isExtra) {
         return Response.json({ message: "Bạn cần gia nhập lớp học để xem kho tài liệu độc quyền" }, { status: 403 });
       }
     }
+
+    const whereCondition = isMember
+      ? eq(classroomMaterials.classroomId, classId)
+      : and(eq(classroomMaterials.classroomId, classId), eq(classroomMaterials.isExclusive, false));
 
     const rows = await db
       .select({
@@ -56,7 +63,7 @@ export async function GET(request: Request, { params }: RouteContext) {
       })
       .from(classroomMaterials)
       .innerJoin(users, eq(classroomMaterials.teacherId, users.id))
-      .where(eq(classroomMaterials.classroomId, classId))
+      .where(whereCondition)
       .orderBy(desc(classroomMaterials.createdAt));
 
     return Response.json({
@@ -106,6 +113,7 @@ export async function POST(request: Request, { params }: RouteContext) {
     const title = (body.title || "").trim();
     if (!title) return Response.json({ message: "Tiêu đề tài liệu không được để trống" }, { status: 400 });
 
+    const isExclusive = body.isExclusive !== undefined ? Boolean(body.isExclusive) : classroom.isExtra;
     const [newMaterial] = await db
       .insert(classroomMaterials)
       .values({
@@ -117,14 +125,14 @@ export async function POST(request: Request, { params }: RouteContext) {
         fileUrl: body.fileUrl?.trim() || null,
         fileName: body.fileName?.trim() || null,
         fileSize: body.fileSize?.trim() || "1.2 MB",
-        isExclusive: body.isExclusive !== false,
+        isExclusive,
         downloadCount: 0,
       })
       .returning();
 
     return Response.json({
       ok: true,
-      message: "Đã thêm tài liệu độc quyền mới thành công!",
+      message: isExclusive ? "Đã thêm tài liệu độc quyền mới thành công!" : "Đã đăng tài liệu công khai thành công!",
       material: {
         ...newMaterial,
         teacherName: user.displayName,

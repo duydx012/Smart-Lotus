@@ -60,6 +60,8 @@ export type Classroom = {
   studentCount?: number;
   isExtra?: boolean;
   schedule?: string;
+  startDate?: string | null;
+  endDate?: string | null;
 };
 
 export type ClassLearningProfile = {

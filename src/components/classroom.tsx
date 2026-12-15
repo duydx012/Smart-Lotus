@@ -68,6 +68,8 @@ export default function Classroom() {
           classLabel={selectedClass.label}
           classTitle={selectedClass.name}
           classSubtitle={selectedClass.description}
+          classStartDate={selectedClass.startDate}
+          classEndDate={selectedClass.endDate}
           onBack={() => setSelectedClass(null)}
           onOpenQr={() => setQrClassroom(selectedClass)}
           serverManaged
@@ -170,6 +172,11 @@ function ClassCard({
           <small>{classroom.subject}</small>
           <p>{classroom.description || "Chưa có mô tả"}</p>
           <span className="classroom-card-count">{studentCount} học sinh</span>
+          {(classroom.startDate || classroom.endDate) && (
+            <div style={{ fontSize: "11px", color: "#6d28d9", fontWeight: 650, marginTop: "3px" }}>
+              📅 {classroom.startDate ? new Date(classroom.startDate).toLocaleDateString("vi-VN") : "—"} → {classroom.endDate ? new Date(classroom.endDate).toLocaleDateString("vi-VN") : "Chưa đặt"}
+            </div>
+          )}
           {classroom.joinCode && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "4px" }}>
               <span className="classroom-join-code">Mã: <strong>{classroom.joinCode}</strong></span>
@@ -207,6 +214,8 @@ function ClassFormModal({ modal, onClose, onSaved }: { modal: Exclude<ClassModal
   const [name, setName] = useState(editing?.name ?? "");
   const [subject, setSubject] = useState(editing?.subject ?? "Toán");
   const [description, setDescription] = useState(editing?.description ?? "");
+  const [startDate, setStartDate] = useState(editing?.startDate ?? "");
+  const [endDate, setEndDate] = useState(editing?.endDate ?? "");
   const [color, setColor] = useState(editing?.color ?? classColorPalette[0]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -214,6 +223,9 @@ function ClassFormModal({ modal, onClose, onSaved }: { modal: Exclude<ClassModal
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!name.trim()) return setError("Vui lòng nhập tên lớp học.");
+    if (startDate && endDate && endDate < startDate) {
+      return setError("Thời gian kết thúc không được trước thời gian bắt đầu.");
+    }
     setSaving(true);
     setError("");
     try {
@@ -223,6 +235,8 @@ function ClassFormModal({ modal, onClose, onSaved }: { modal: Exclude<ClassModal
         label: editing?.label ?? name.trim().slice(0, 40).toUpperCase(),
         subject: subject.trim() || "Toán",
         description: description.trim(),
+        startDate: startDate || null,
+        endDate: endDate || null,
         color,
       });
     } catch (saveError) {
@@ -251,6 +265,14 @@ function ClassFormModal({ modal, onClose, onSaved }: { modal: Exclude<ClassModal
           <label>
             Môn học
             <input type="text" value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="VD: Toán" />
+          </label>
+          <label>
+            Thời gian bắt đầu
+            <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+          </label>
+          <label>
+            Thời gian kết thúc
+            <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
           </label>
           <label className="full">
             Mô tả

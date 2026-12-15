@@ -14,6 +14,8 @@ function validClassroomInput(body: unknown): body is {
   color: string;
   isExtra?: boolean;
   schedule?: string;
+  startDate?: string | null;
+  endDate?: string | null;
 } {
   if (!body || typeof body !== "object") return false;
   const value = body as Record<string, unknown>;
@@ -52,6 +54,8 @@ export async function GET(request: Request) {
           joinCode: classrooms.joinCode,
           isExtra: classrooms.isExtra,
           schedule: classrooms.schedule,
+          startDate: classrooms.startDate,
+          endDate: classrooms.endDate,
           studentCount: classroomMemberships.id,
         })
         .from(classrooms)
@@ -91,6 +95,8 @@ export async function GET(request: Request) {
         color: classrooms.color,
         isExtra: classrooms.isExtra,
         schedule: classrooms.schedule,
+        startDate: classrooms.startDate,
+        endDate: classrooms.endDate,
         teacherName: users.displayName,
         joinedAt: classroomMemberships.joinedAt,
       })
@@ -121,6 +127,8 @@ export async function POST(request: Request) {
 
     const isExtra = Boolean(body.isExtra);
     const schedule = typeof body.schedule === "string" ? body.schedule.trim().slice(0, 120) : null;
+    const startDate = typeof body.startDate === "string" && body.startDate.trim() ? body.startDate.trim().slice(0, 30) : null;
+    const endDate = typeof body.endDate === "string" && body.endDate.trim() ? body.endDate.trim().slice(0, 30) : null;
 
     const [created] = await db
       .insert(classrooms)
@@ -134,6 +142,8 @@ export async function POST(request: Request) {
         joinCode: randomBytes(5).toString("hex").toUpperCase(),
         isExtra,
         schedule,
+        startDate,
+        endDate,
       })
       .returning();
     return Response.json({ classroom: { ...created, id: String(created.id), studentCount: 0 } }, { status: 201 });
@@ -170,6 +180,12 @@ export async function PATCH(request: Request) {
     }
     if (value.schedule !== undefined) {
       updateData.schedule = typeof value.schedule === "string" ? value.schedule.trim().slice(0, 120) : null;
+    }
+    if (value.startDate !== undefined) {
+      updateData.startDate = typeof value.startDate === "string" && value.startDate.trim() ? value.startDate.trim().slice(0, 30) : null;
+    }
+    if (value.endDate !== undefined) {
+      updateData.endDate = typeof value.endDate === "string" && value.endDate.trim() ? value.endDate.trim().slice(0, 30) : null;
     }
 
     const [updated] = await db

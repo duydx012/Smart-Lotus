@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import type { Assignment } from "@/lib/assignment-data";
 import type { Classroom, Student, ClassLearningProfile } from "@/lib/student-data";
+import type { CourseLessonRecord, CourseMiniTestQuestion, GeneratedLessonContent } from "@/lib/course-lesson-types";
 
 export type Role = "student" | "teacher" | "admin";
 
@@ -71,10 +72,27 @@ export type AttemptPayload = {
 
 export type { ClassLearningProfile };
 
+export type StudentLearningStatItem = {
+  studentId: string;
+  studentCode?: string;
+  fullName: string;
+  email: string;
+  lessonsDone: number;
+  totalClassLessons: number;
+  assignmentsDone: number;
+  totalClassAssignments: number;
+  miniTestAvg: number | null;
+  tenScaleScore: number | null;
+  quizScore: number;
+  rating: string;
+  evaluation: string;
+};
+
 export type ClassroomDetails = {
   classProfile?: ClassLearningProfile;
   classroom: Classroom;
   students: Student[];
+  learningStats?: StudentLearningStatItem[];
 };
 
 export type ClassroomInvitation = {
@@ -177,6 +195,9 @@ export type ClassroomFeedPost = {
 export type ClassroomMaterialItem = {
   id: number;
   classroomId: number;
+  classroomName?: string;
+  classroomLabel?: string;
+  classroomSubject?: string;
   teacherId: number;
   teacherName: string;
   teacherAvatar: string;
@@ -371,6 +392,9 @@ export const smartLotusApi = {
       { method: "POST" }
     );
   },
+  getPublicMaterials() {
+    return request<{ materials: ClassroomMaterialItem[] }>("/api/materials/public");
+  },
   getClassroomMaterials(classroomId: string | number) {
     return request<{ classroom: { id: string; name: string; label: string; subject: string }; materials: ClassroomMaterialItem[] }>(
       `/api/classrooms/${encodeURIComponent(String(classroomId))}/materials`
@@ -526,6 +550,99 @@ export const smartLotusApi = {
     return request<{ source: "ai" | "local"; question: import("./learning-data").SurveyQuestion }>("/api/generate-survey-variant", {
       method: "POST",
       body: JSON.stringify({ question }),
+    });
+  },
+  getCourseLessons(classroomId?: string | number) {
+    const query = classroomId ? `?classroomId=${encodeURIComponent(String(classroomId))}` : "";
+    return request<{ lessons: CourseLessonRecord[] }>(`/api/course-lessons${query}`);
+  },
+  createCourseLesson(payload: {
+    lessonNumber: number;
+    title: string;
+    classroomId?: number | null;
+    curriculumLevel: number;
+    privateDocName?: string | null;
+    privateDocUrl?: string | null;
+    privateDocText?: string | null;
+    publicDocName?: string | null;
+    publicDocUrl?: string | null;
+    publicDocNotes?: string | null;
+    lessonContent?: GeneratedLessonContent | null;
+    miniTest?: CourseMiniTestQuestion[];
+    isPublished?: boolean;
+  }) {
+    return request<{ ok: true; message: string; lesson: CourseLessonRecord }>("/api/course-lessons", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  updateCourseLesson(
+    lessonId: number,
+    payload: Partial<{
+      lessonNumber: number;
+      title: string;
+      classroomId: number | null;
+      curriculumLevel: number;
+      privateDocName: string | null;
+      privateDocUrl: string | null;
+      privateDocText: string | null;
+      publicDocName: string | null;
+      publicDocUrl: string | null;
+      publicDocNotes: string | null;
+      lessonContent: GeneratedLessonContent | null;
+      miniTest: CourseMiniTestQuestion[];
+      isPublished: boolean;
+    }>,
+  ) {
+    return request<{ ok: true; message: string; lesson: CourseLessonRecord }>(
+      `/api/course-lessons/${encodeURIComponent(String(lessonId))}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    );
+  },
+  deleteCourseLesson(lessonId: number) {
+    return request<{ ok: true; message: string }>(
+      `/api/course-lessons/${encodeURIComponent(String(lessonId))}`,
+      { method: "DELETE" },
+    );
+  },
+  generateCourseLesson(payload: {
+    lessonNumber: number;
+    title: string;
+    curriculumLevel: number;
+    privateDocName?: string | null;
+    privateDocText?: string | null;
+    publicDocNotes?: string | null;
+  }) {
+    return request<{
+      ok: true;
+      source: "ai" | "smart-fallback";
+      lessonContent: GeneratedLessonContent;
+      miniTest: CourseMiniTestQuestion[];
+    }>("/api/course-lessons/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  submitCourseLessonTest(
+    lessonId: number,
+    answers: Array<{ questionId: number; answer: string }>,
+  ) {
+    return request<{
+      ok: true;
+      score: number;
+      correctCount: number;
+      totalQuestions: number;
+      completedAt: string;
+      results: Array<{
+        questionId: number;
+        chosenAnswer: string;
+        correctAnswer: string;
+        isCorrect: boolean;
+        explanation: string;
+      }>;
+    }>(`/api/course-lessons/${encodeURIComponent(String(lessonId))}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ answers }),
     });
   },
 };

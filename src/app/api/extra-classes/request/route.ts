@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { classroomInvitations, classroomMemberships, classrooms } from "@/db/schema";
+import { classroomInvitations, classroomMemberships, classroomNotifications, classrooms } from "@/db/schema";
 import { getAuthenticatedSupabaseUser, getOrCreateAppUser } from "@/lib/server-user";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ export async function POST(request: Request) {
 
     // Kiểm tra lớp học có tồn tại không
     const [targetClass] = await db
-      .select({ id: classrooms.id, name: classrooms.name })
+      .select({ id: classrooms.id, name: classrooms.name, teacherId: classrooms.teacherId })
       .from(classrooms)
       .where(eq(classrooms.id, classroomId))
       .limit(1);
@@ -82,6 +82,23 @@ export async function POST(request: Request) {
 
       invitationId = inserted.id;
     }
+
+    // Ghi nhận thông báo cho giáo viên phụ trách lớp
+    await db
+      .insert(classroomNotifications)
+      .values({
+        recipientId: targetClass.teacherId,
+        senderId: student.id,
+        classroomId,
+        type: "join_request",
+        title: `${student.displayName} xin vào lớp`,
+        content: `Học sinh ${student.displayName} đã gửi yêu cầu tham gia lớp ${targetClass.name}.`,
+        linkId: invitationId,
+        isRead: false,
+      })
+      .catch((notifErr) => {
+        console.warn("Could not insert join_request notification:", notifErr);
+      });
 
     return Response.json({
       ok: true,
