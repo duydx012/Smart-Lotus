@@ -1,7 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import type { Assignment } from "@/lib/assignment-data";
 import type { Classroom, Student, ClassLearningProfile } from "@/lib/student-data";
-import type { CourseLessonRecord, CourseMiniTestQuestion, GeneratedLessonContent } from "@/lib/course-lesson-types";
+import type { CourseLessonRecord, CourseMiniTestQuestion, GeneratedLessonContent, PracticeQuestion } from "@/lib/course-lesson-types";
 
 export type Role = "student" | "teacher" | "admin";
 
@@ -643,6 +643,21 @@ export const smartLotusApi = {
     }>(`/api/course-lessons/${encodeURIComponent(String(lessonId))}/complete`, {
       method: "POST",
       body: JSON.stringify({ answers }),
+    });
+  },
+  generateStudentPractice(payload: {
+    classroomId: number;
+    lessonIds: number[];
+    questionCount: number;
+  }) {
+    return request<{
+      ok: true;
+      source: "ai" | "lesson-bank";
+      questions: PracticeQuestion[];
+      lessonsIncluded: Array<{ id: number; lessonNumber: number; title: string }>;
+    }>("/api/course-lessons/practice", {
+      method: "POST",
+      body: JSON.stringify(payload),
     });
   },
 };

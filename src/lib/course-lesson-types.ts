@@ -20,6 +20,17 @@ export type CourseMiniTestQuestion = {
   explanation: string;
 };
 
+export type PracticeQuestion = {
+  id: number;
+  lessonId: number;
+  lessonNumber: number;
+  lessonTitle: string;
+  prompt: string;
+  options: string[];
+  correctAnswer: string;
+  explanation: string;
+};
+
 export type CourseLessonRecord = {
   id: number;
   teacherId: number;

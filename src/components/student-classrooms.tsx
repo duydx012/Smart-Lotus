@@ -9,6 +9,7 @@ import { Icon } from "./icons";
 import QrScannerModal from "./qr-scanner-modal";
 import { MATERIAL_CATEGORIES, MaterialReaderModal } from "./classroom-materials-section";
 import ClassroomLessonReaderModal from "./classroom-lesson-reader-modal";
+import StudentPracticeModal from "./student-practice-modal";
 
 async function loadStudentClassroomData() {
   return Promise.all([
@@ -39,6 +40,11 @@ export default function StudentClassrooms({ onStartAssignment }: { onStartAssign
   const [materialSearch, setMaterialSearch] = useState("");
   const [readingMaterial, setReadingMaterial] = useState<ClassroomMaterialItem | null>(null);
   const [readingLesson, setReadingLesson] = useState<CourseLessonRecord | null>(null);
+  const [practiceTarget, setPracticeTarget] = useState<{
+    classroomId: number;
+    classroomName: string;
+    lessons: CourseLessonRecord[];
+  } | null>(null);
 
   useEffect(() => {
     if (!notice) return;
@@ -686,27 +692,58 @@ export default function StudentClassrooms({ onStartAssignment }: { onStartAssign
                         classLessons.length === 0 ? (
                           <p style={{ margin: "10px 0 0" }}>Giáo viên chưa tạo bài học nào trong lớp này.</p>
                         ) : (
-                          classLessons.map((lesson) => (
-                            <div className="student-assignment-row" key={lesson.id}>
-                              <div style={{ minWidth: 0 }}>
-                                <strong style={{ display: "block" }}>
-                                  Bài {lesson.lessonNumber}: {lesson.title}
-                                </strong>
-                                <small>
-                                  {lesson.miniTest.length > 0 ? `${lesson.miniTest.length} câu test cuối bài` : "Bài đọc"}
-                                  {lesson.studentProgress ? ` · ✓ Đạt ${lesson.studentProgress.score}%` : ""}
-                                </small>
-                              </div>
+                          <>
+                            <div style={{ margin: "6px 0 4px" }}>
                               <button
                                 type="button"
-                                className="primary-button"
-                                onClick={() => setReadingLesson(lesson)}
-                                style={{ whiteSpace: "nowrap" }}
+                                onClick={() =>
+                                  setPracticeTarget({
+                                    classroomId: Number(classroom.id),
+                                    classroomName: classroom.name,
+                                    lessons: classLessons,
+                                  })
+                                }
+                                style={{
+                                  width: "100%",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  gap: "6px",
+                                  padding: "8px 12px",
+                                  borderRadius: "10px",
+                                  border: "1.5px solid #c4b5fd",
+                                  background: "linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)",
+                                  color: "#6d28d9",
+                                  fontSize: "12px",
+                                  fontWeight: 750,
+                                  cursor: "pointer",
+                                }}
                               >
-                                {lesson.studentProgress ? "Xem lại" : "📖 Học ngay"}
+                                <span>🎯 Tự tạo đề luyện tập theo các bài đã học</span>
                               </button>
                             </div>
-                          ))
+                            {classLessons.map((lesson) => (
+                              <div className="student-assignment-row" key={lesson.id}>
+                                <div style={{ minWidth: 0 }}>
+                                  <strong style={{ display: "block" }}>
+                                    Bài {lesson.lessonNumber}: {lesson.title}
+                                  </strong>
+                                  <small>
+                                    {lesson.miniTest.length > 0 ? `${lesson.miniTest.length} câu test cuối bài` : "Bài đọc"}
+                                    {lesson.studentProgress ? ` · ✓ Đạt ${lesson.studentProgress.score}%` : ""}
+                                  </small>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="primary-button"
+                                  onClick={() => setReadingLesson(lesson)}
+                                  style={{ whiteSpace: "nowrap" }}
+                                >
+                                  {lesson.studentProgress ? "Xem lại" : "📖 Học ngay"}
+                                </button>
+                              </div>
+                            ))}
+                          </>
                         )
                       ) : classMaterials.length === 0 ? (
                         <p style={{ margin: "10px 0 0" }}>Giáo viên chưa đăng tài liệu công khai cho lớp này.</p>
@@ -766,6 +803,16 @@ export default function StudentClassrooms({ onStartAssignment }: { onStartAssign
               ),
             );
           }}
+          onToast={setNotice}
+        />
+      )}
+
+      {practiceTarget && (
+        <StudentPracticeModal
+          classroomId={practiceTarget.classroomId}
+          classroomName={practiceTarget.classroomName}
+          lessons={practiceTarget.lessons}
+          onClose={() => setPracticeTarget(null)}
           onToast={setNotice}
         />
       )}
